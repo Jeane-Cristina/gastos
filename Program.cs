@@ -30,6 +30,7 @@ builder.Services.AddTransient<IResend, ResendClient>();
 builder.Services.AddScoped<EmailService>();
 builder.Services.AddMemoryCache();
 builder.Services.AddHttpClient<WhatsAppService>();
+builder.Services.AddHttpClient<GastosAiClient>(); // cliente do serviço de IA (gastos-ai)
 
 builder.Services.AddRateLimiter(options =>
 {
