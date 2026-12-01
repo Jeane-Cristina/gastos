@@ -113,7 +113,19 @@ public class InsightController : ControllerBase
         var userId = GetUserId();
         var analytics = await _analyticsService.GetAnalyticsAsync(userId);
         var profile = await _context.FinancialProfiles.FirstOrDefaultAsync(p => p.UserId == userId);
-        var answer = await _insightService.AnswerQuestionAsync(dto.Question, analytics, profile);
-        return Ok(new { answer });
+        try
+        {
+            var answer = await _insightService.AnswerQuestionAsync(userId, dto.Question, analytics, profile);
+            return Ok(new { answer });
+        }
+        catch (GastosAiLimiteException ex)
+        {
+            return StatusCode(StatusCodes.Status429TooManyRequests, new { message = ex.Message });
+        }
+        catch (GastosAiIndisponivelException)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable,
+                new { message = "Não foi possível responder agora. Tente novamente em instantes." });
+        }
     }
 }

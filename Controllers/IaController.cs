@@ -33,6 +33,10 @@ public class IaController : ControllerBase
             var resposta = await _gastosAi.TesteLlmAsync(GetUserId(), dto.Texto, ct);
             return Ok(resposta);
         }
+        catch (GastosAiLimiteException ex)
+        {
+            return StatusCode(StatusCodes.Status429TooManyRequests, new { message = ex.Message });
+        }
         catch (GastosAiIndisponivelException ex)
         {
             _logger.LogWarning(ex, "gastos-ai indisponível");

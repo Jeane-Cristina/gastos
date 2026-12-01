@@ -9,11 +9,13 @@ public class InsightService
 {
     private readonly HttpClient _httpClient;
     private readonly IConfiguration _config;
+    private readonly GastosAiClient _gastosAi;
 
-    public InsightService(HttpClient httpClient, IConfiguration config)
+    public InsightService(HttpClient httpClient, IConfiguration config, GastosAiClient gastosAi)
     {
         _httpClient = httpClient;
         _config = config;
+        _gastosAi = gastosAi;
     }
 
     public async Task<string> GenerateInsightAsync(ExpenseAnalytics analytics, FinancialProfile? profile, string? note, List<PurchaseGoal> purchaseGoals)
@@ -46,8 +48,25 @@ public class InsightService
             .GetString() ?? "Não foi possível gerar o insight desta vez.";
     }
 
-    public async Task<string> AnswerQuestionAsync(string question, ExpenseAnalytics analytics, FinancialProfile? profile)
+    // Regras do assistente do chat. No caminho pelo gastos-ai, vão como instrução de sistema.
+    private const string InstrucaoChat =
+        "Você é um assistente financeiro. Responda a pergunta abaixo de forma direta e curta (máximo 3 frases), com base SOMENTE nos dados fornecidos. Se a pergunta não puder ser respondida com esses dados, diga isso claramente em vez de inventar.";
+
+    public async Task<string> AnswerQuestionAsync(int userId, string question, ExpenseAnalytics analytics, FinancialProfile? profile)
     {
+        // Liga/desliga: com GastosAi:UsarNoChat = true, o chat passa pelo gastos-ai
+        // (mascaramento, retry, modelo reserva e registro de custo). Com false, usa o caminho antigo.
+        if (_config.GetValue<bool>("GastosAi:UsarNoChat"))
+        {
+            var resposta = await _gastosAi.GerarAsync(
+                userId,
+                funcionalidade: "chat",
+                prompt: MontarDadosDoChat(question, analytics, profile),
+                instrucaoSistema: InstrucaoChat,
+                temperatura: 0.2);
+            return string.IsNullOrWhiteSpace(resposta.Texto) ? "Não consegui responder isso agora." : resposta.Texto;
+        }
+
         var sb = new StringBuilder();
         sb.AppendLine("Você é um assistente financeiro. Responda a pergunta abaixo de forma direta e curta (máximo 3 frases), com base SOMENTE nos dados fornecidos. Se a pergunta não puder ser respondida com esses dados, diga isso claramente em vez de inventar.");
         sb.AppendLine();
@@ -77,6 +96,26 @@ public class InsightService
 
         return doc.RootElement.GetProperty("candidates")[0].GetProperty("content").GetProperty("parts")[0].GetProperty("text").GetString()
             ?? "Não consegui responder isso agora.";
+    }
+
+    /// <summary>Os dados do usuário e a pergunta, sem as regras (que vão como instrução de sistema).</summary>
+    private static string MontarDadosDoChat(string question, ExpenseAnalytics analytics, FinancialProfile? profile)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine($"Total gasto nos últimos 3 meses: R$ {analytics.TotalLast3Months}");
+        sb.AppendLine("Gasto por categoria:");
+        foreach (var c in analytics.SpendingByCategory)
+            sb.AppendLine($"  {c.Category}: R$ {c.Total}");
+
+        if (profile != null)
+        {
+            sb.AppendLine($"Meta de economia mensal: R$ {profile.SavingsGoal}");
+            sb.AppendLine($"Renda mensal: R$ {profile.MonthlyIncome}");
+        }
+
+        sb.AppendLine();
+        sb.AppendLine($"Pergunta: {question}");
+        return sb.ToString();
     }
 
     private static string BuildPrompt(ExpenseAnalytics analytics, FinancialProfile? profile, string? note, List<PurchaseGoal> purchaseGoals)
