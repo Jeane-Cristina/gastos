@@ -118,6 +118,10 @@ public class InsightController : ControllerBase
             var answer = await _insightService.AnswerQuestionAsync(userId, dto.Question, analytics, profile);
             return Ok(new { answer });
         }
+        catch (GastosAiConsentimentoException ex)
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, new { message = ex.Message, code = "ai_consent_required" });
+        }
         catch (GastosAiLimiteException ex)
         {
             return StatusCode(StatusCodes.Status429TooManyRequests, new { message = ex.Message });

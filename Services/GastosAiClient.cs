@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace GastosApi.Services;
@@ -16,6 +17,13 @@ public record RespostaIa(
     [property: JsonPropertyName("tentativas")] int Tentativas,
     [property: JsonPropertyName("usou_reserva")] bool UsouReserva);
 
+/// <summary>Se o usuário aceitou a versão atual do termo de uso da IA.</summary>
+public record EstadoConsentimentoIa(
+    [property: JsonPropertyName("aceito")] bool Aceito,
+    [property: JsonPropertyName("versao_atual")] string VersaoAtual,
+    [property: JsonPropertyName("versao_aceita")] string? VersaoAceita,
+    [property: JsonPropertyName("aceito_em")] DateTimeOffset? AceitoEm);
+
 /// <summary>O gastos-ai disse que a IA está indisponível (503), não respondeu a tempo ou não está configurado.</summary>
 public class GastosAiIndisponivelException : Exception
 {
@@ -27,6 +35,18 @@ public class GastosAiIndisponivelException : Exception
 public class GastosAiLimiteException : Exception
 {
     public GastosAiLimiteException(string mensagem) : base(mensagem) { }
+}
+
+/// <summary>O usuário ainda não aceitou (ou aceitou uma versão antiga do) termo de uso da IA.</summary>
+public class GastosAiConsentimentoException : Exception
+{
+    public GastosAiConsentimentoException(string mensagem) : base(mensagem) { }
+}
+
+/// <summary>O usuário tentou aceitar uma versão do termo que não é mais a atual (409).</summary>
+public class GastosAiTermoDesatualizadoException : Exception
+{
+    public GastosAiTermoDesatualizadoException(string mensagem) : base(mensagem) { }
 }
 
 /// <summary>
@@ -62,37 +82,71 @@ public class GastosAiClient
     }
 
     /// <summary>Rota de teste: manda um texto solto, sem instrução de sistema.</summary>
-    public Task<RespostaIa> TesteLlmAsync(int usuarioId, string texto, CancellationToken ct = default) =>
-        EnviarAsync("teste-llm", usuarioId, new { texto }, ct);
+    public async Task<RespostaIa> TesteLlmAsync(int usuarioId, string texto, CancellationToken ct = default)
+    {
+        using var resposta = await EnviarAsync(HttpMethod.Post, "teste-llm", usuarioId, new { texto }, ct);
+        return await LerRespostaIaAsync(resposta, ct);
+    }
 
     /// <summary>
     /// Rota geral: o prompt já vem montado com os dados do usuário.
     /// "funcionalidade" identifica quem pediu (ex.: "chat") no registro de custo do gastos-ai.
     /// </summary>
-    public Task<RespostaIa> GerarAsync(
+    public async Task<RespostaIa> GerarAsync(
         int usuarioId,
         string funcionalidade,
         string prompt,
         string? instrucaoSistema = null,
         double? temperatura = null,
-        CancellationToken ct = default) =>
-        EnviarAsync("gerar", usuarioId, new
+        CancellationToken ct = default)
+    {
+        using var resposta = await EnviarAsync(HttpMethod.Post, "gerar", usuarioId, new
         {
             prompt,
             funcionalidade,
             instrucao_sistema = instrucaoSistema,
             temperatura,
         }, ct);
+        return await LerRespostaIaAsync(resposta, ct);
+    }
 
-    private async Task<RespostaIa> EnviarAsync(string rota, int usuarioId, object corpo, CancellationToken ct)
+    /// <summary>Se o usuário já aceitou a versão atual do termo de uso da IA.</summary>
+    public async Task<EstadoConsentimentoIa> ObterConsentimentoAsync(int usuarioId, CancellationToken ct = default)
+    {
+        using var resposta = await EnviarAsync(HttpMethod.Get, "consentimento", usuarioId, null, ct);
+        return await resposta.Content.ReadFromJsonAsync<EstadoConsentimentoIa>(ct)
+            ?? throw new GastosAiIndisponivelException("O gastos-ai devolveu uma resposta vazia.");
+    }
+
+    /// <summary>Registra o aceite do termo. A versão confirma que o usuário viu o texto atual.</summary>
+    public async Task AceitarConsentimentoAsync(int usuarioId, string versao, CancellationToken ct = default)
+    {
+        using var _ = await EnviarAsync(HttpMethod.Post, "consentimento", usuarioId, new { versao }, ct);
+    }
+
+    /// <summary>Desliga a IA para o usuário.</summary>
+    public async Task RevogarConsentimentoAsync(int usuarioId, CancellationToken ct = default)
+    {
+        using var _ = await EnviarAsync(HttpMethod.Delete, "consentimento", usuarioId, null, ct);
+    }
+
+    private static async Task<RespostaIa> LerRespostaIaAsync(HttpResponseMessage resposta, CancellationToken ct) =>
+        await resposta.Content.ReadFromJsonAsync<RespostaIa>(ct)
+            ?? throw new GastosAiIndisponivelException("O gastos-ai devolveu uma resposta vazia.");
+
+    /// <summary>
+    /// Faz a chamada e transforma os erros do gastos-ai em exceções próprias.
+    /// Só devolve a resposta quando ela é de sucesso (2xx). Quem chama deve descartá-la (using).
+    /// </summary>
+    private async Task<HttpResponseMessage> EnviarAsync(
+        HttpMethod metodo, string rota, int usuarioId, object? corpo, CancellationToken ct)
     {
         if (!_configurado)
             throw new GastosAiIndisponivelException("gastos-ai não configurado (GastosAi:BaseUrl / GastosAi:ChaveInterna).");
 
-        using var requisicao = new HttpRequestMessage(HttpMethod.Post, rota)
-        {
-            Content = JsonContent.Create(corpo)
-        };
+        using var requisicao = new HttpRequestMessage(metodo, rota);
+        if (corpo != null)
+            requisicao.Content = JsonContent.Create(corpo);
         requisicao.Headers.Add("X-Usuario-Id", usuarioId.ToString());
 
         HttpResponseMessage resposta;
@@ -110,24 +164,48 @@ public class GastosAiClient
             throw new GastosAiIndisponivelException("Não foi possível conectar ao gastos-ai.", ex);
         }
 
+        if (resposta.IsSuccessStatusCode)
+            return resposta;
+
         using (resposta)
         {
-            if (resposta.StatusCode == HttpStatusCode.TooManyRequests)
-                throw new GastosAiLimiteException(
-                    "Você atingiu o limite diário de perguntas à IA. Ele é renovado em até 24 horas.");
+            var detalhe = await resposta.Content.ReadAsStringAsync(ct);
 
-            if (resposta.StatusCode == HttpStatusCode.ServiceUnavailable)
-                throw new GastosAiIndisponivelException("A IA está indisponível no momento.");
-
-            if (!resposta.IsSuccessStatusCode)
+            switch (resposta.StatusCode)
             {
-                var detalhe = await resposta.Content.ReadAsStringAsync(ct);
-                throw new GastosAiIndisponivelException(
-                    $"gastos-ai respondeu {(int)resposta.StatusCode}: {detalhe}");
-            }
+                case HttpStatusCode.TooManyRequests:
+                    throw new GastosAiLimiteException(
+                        "Você atingiu o limite diário de perguntas à IA. Ele é renovado em até 24 horas.");
 
-            return await resposta.Content.ReadFromJsonAsync<RespostaIa>(ct)
-                ?? throw new GastosAiIndisponivelException("O gastos-ai devolveu uma resposta vazia.");
+                case HttpStatusCode.Forbidden when CodigoDoErro(detalhe) == "consentimento_necessario":
+                    throw new GastosAiConsentimentoException(
+                        "Para usar os recursos de IA, aceite o termo de uso da IA.");
+
+                case HttpStatusCode.Conflict:
+                    throw new GastosAiTermoDesatualizadoException(
+                        "O termo de uso da IA foi atualizado. Leia a versão nova e aceite de novo.");
+
+                case HttpStatusCode.ServiceUnavailable:
+                    throw new GastosAiIndisponivelException("A IA está indisponível no momento.");
+
+                default:
+                    throw new GastosAiIndisponivelException(
+                        $"gastos-ai respondeu {(int)resposta.StatusCode}: {detalhe}");
+            }
+        }
+    }
+
+    /// <summary>Lê o campo "codigo" do JSON de erro do gastos-ai, se existir.</summary>
+    private static string? CodigoDoErro(string json)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            return doc.RootElement.TryGetProperty("codigo", out var codigo) ? codigo.GetString() : null;
+        }
+        catch (JsonException)
+        {
+            return null;
         }
     }
 }
