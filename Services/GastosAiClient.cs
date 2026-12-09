@@ -24,6 +24,31 @@ public record EstadoConsentimentoIa(
     [property: JsonPropertyName("versao_aceita")] string? VersaoAceita,
     [property: JsonPropertyName("aceito_em")] DateTimeOffset? AceitoEm);
 
+/// <summary>Sugestão de categoria para uma descrição. Categoria null = a IA não achou uma adequada.</summary>
+public record SugestaoCategoriaIa(
+    [property: JsonPropertyName("descricao")] string Descricao,
+    [property: JsonPropertyName("categoria")] string? Categoria,
+    [property: JsonPropertyName("confianca")] double Confianca);
+
+/// <summary>Resposta da rota /categorizar do gastos-ai.</summary>
+public record RespostaCategorizacaoIa(
+    [property: JsonPropertyName("itens")] List<SugestaoCategoriaIa> Itens,
+    [property: JsonPropertyName("modelo")] string Modelo,
+    [property: JsonPropertyName("usou_reserva")] bool UsouReserva);
+
+/// <summary>Um gasto antigo do usuário, já categorizado: vira exemplo no prompt (few-shot).</summary>
+public record ExemploCategoriaIa(
+    [property: JsonPropertyName("descricao")] string Descricao,
+    [property: JsonPropertyName("categoria")] string Categoria);
+
+/// <summary>O que foi sugerido e o que o usuário escolheu ao importar (vira dado de avaliação).</summary>
+public record FeedbackCategorizacaoIa(
+    [property: JsonPropertyName("descricao")] string Descricao,
+    [property: JsonPropertyName("sugerida")] string? Sugerida,
+    [property: JsonPropertyName("escolhida")] string Escolhida,
+    [property: JsonPropertyName("confianca")] double? Confianca,
+    [property: JsonPropertyName("origem")] string Origem);
+
 /// <summary>O gastos-ai disse que a IA está indisponível (503), não respondeu a tempo ou não está configurado.</summary>
 public class GastosAiIndisponivelException : Exception
 {
@@ -108,6 +133,34 @@ public class GastosAiClient
             temperatura,
         }, ct);
         return await LerRespostaIaAsync(resposta, ct);
+    }
+
+    /// <summary>
+    /// Sugere categorias para um lote de descrições (até 50), escolhendo só entre as
+    /// categorias do usuário. Os exemplos (few-shot) ajudam a IA a seguir o padrão dele.
+    /// </summary>
+    public async Task<RespostaCategorizacaoIa> CategorizarAsync(
+        int usuarioId,
+        IReadOnlyList<string> descricoes,
+        IReadOnlyList<string> categorias,
+        IReadOnlyList<ExemploCategoriaIa> exemplos,
+        CancellationToken ct = default)
+    {
+        using var resposta = await EnviarAsync(HttpMethod.Post, "categorizar", usuarioId, new
+        {
+            descricoes,
+            categorias,
+            exemplos,
+        }, ct);
+        return await resposta.Content.ReadFromJsonAsync<RespostaCategorizacaoIa>(ct)
+            ?? throw new GastosAiIndisponivelException("O gastos-ai devolveu uma resposta vazia.");
+    }
+
+    /// <summary>Envia o que foi sugerido x o que o usuário escolheu na importação.</summary>
+    public async Task EnviarFeedbackCategorizacaoAsync(
+        int usuarioId, IReadOnlyList<FeedbackCategorizacaoIa> itens, CancellationToken ct = default)
+    {
+        using var _ = await EnviarAsync(HttpMethod.Post, "categorizar/feedback", usuarioId, new { itens }, ct);
     }
 
     /// <summary>Se o usuário já aceitou a versão atual do termo de uso da IA.</summary>

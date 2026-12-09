@@ -85,9 +85,9 @@ public class ExpensesController : ControllerBase
     }
 
     [HttpPost("suggest-categories")]
-    public async Task<IActionResult> SuggestCategories(CategorySuggestionRequest request)
+    public async Task<IActionResult> SuggestCategories(CategorySuggestionRequest request, CancellationToken ct)
     {
-        var suggestions = await _suggestionService.SuggestAsync(GetUserId(), request.Descriptions);
+        var suggestions = await _suggestionService.SuggestAsync(GetUserId(), request.Descriptions, ct);
         return Ok(suggestions);
     }
 
