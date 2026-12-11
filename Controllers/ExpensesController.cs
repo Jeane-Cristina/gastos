@@ -40,11 +40,16 @@ public class ExpensesController : ControllerBase
         [FromQuery] int? week,
         [FromQuery] string? paidBy,
         [FromQuery] bool? paid,
+        [FromQuery] DateTime? from,
+        [FromQuery] DateTime? to,
         [FromQuery] int page = 1,
         [FromQuery] int pageSize = 20)
     {
+        if (from > to)
+            return BadRequest(new { message = "A data inicial não pode ser depois da data final." });
+
         await _recurringService.GenerateDueExpensesAsync(GetUserId());
-        var expenses = await _service.GetAllAsync(GetUserId(), month, year, category, week, paidBy, paid, page, pageSize);
+        var expenses = await _service.GetAllAsync(GetUserId(), month, year, category, week, paidBy, paid, page, pageSize, from, to);
         return Ok(expenses);
     }
 
@@ -78,9 +83,14 @@ public class ExpensesController : ControllerBase
         [FromQuery] string? category,
         [FromQuery] int? week,
         [FromQuery] string? paidBy,
-        [FromQuery] bool? paid)
+        [FromQuery] bool? paid,
+        [FromQuery] DateTime? from,
+        [FromQuery] DateTime? to)
     {
-        var summary = await _service.GetSummaryAsync(GetUserId(), month, year, category, week, paidBy, paid);
+        if (from > to)
+            return BadRequest(new { message = "A data inicial não pode ser depois da data final." });
+
+        var summary = await _service.GetSummaryAsync(GetUserId(), month, year, category, week, paidBy, paid, from, to);
         return Ok(summary);
     }
 
@@ -129,12 +139,14 @@ public class ExpensesController : ControllerBase
     [HttpGet("check-duplicates")]
     public async Task<IActionResult> CheckDuplicates([FromQuery] DateTime from, [FromQuery] DateTime to)
     {
-        var userId = GetUserId();
-        var existing = await _service.GetAllAsync(userId, null, null, null, null, null, null, page: 1, pageSize: int.MaxValue);
+        if (from > to)
+            return BadRequest(new { message = "A data inicial não pode ser depois da data final." });
+
+        var existing = await _service.GetAllAsync(GetUserId(), null, null, null, null, null, null,
+            page: 1, pageSize: int.MaxValue, from: from, to: to);
 
         var inRange = existing.Items
-            .Where(e => e.Date >= from && e.Date <= to)
-            .Select(e => new { e.Description, e.Amount, Date = e.Date.Date })
+            .Select(e => new { e.Description, e.Amount, Date = e.Date.ToString("yyyy-MM-dd") })
             .ToList();
 
         return Ok(inRange);

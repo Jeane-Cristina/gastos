@@ -207,6 +207,49 @@ public class ExpenseServiceTests
         Assert.Equal(90m, summary.Sum(s => s.Total));
     }
 
+    // ---------- Período livre (de/até) ----------
+
+    [Fact]
+    public async Task GetAllAsync_FiltersByPeriod_IncludingTheWholeLastDay()
+    {
+        await _service.CreateAsync(UserA, NewDto(description: "Antes", date: new DateTime(2026, 9, 30, 23, 0, 0, DateTimeKind.Utc)));
+        await _service.CreateAsync(UserA, NewDto(description: "Primeiro dia", date: new DateTime(2026, 10, 1, 0, 0, 0, DateTimeKind.Utc)));
+        await _service.CreateAsync(UserA, NewDto(description: "Meio", date: new DateTime(2026, 11, 15, 12, 0, 0, DateTimeKind.Utc)));
+        await _service.CreateAsync(UserA, NewDto(description: "Último dia à noite", date: new DateTime(2026, 11, 30, 22, 0, 0, DateTimeKind.Utc)));
+        await _service.CreateAsync(UserA, NewDto(description: "Depois", date: new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc)));
+
+        var result = await _service.GetAllAsync(UserA, null, null, null, null, null, null, 1, 20,
+            from: new DateTime(2026, 10, 1), to: new DateTime(2026, 11, 30));
+
+        Assert.Equal(
+            new[] { "Último dia à noite", "Meio", "Primeiro dia" },
+            result.Items.Select(e => e.Description).ToArray());
+    }
+
+    [Fact]
+    public async Task GetAllAsync_PeriodWithOnlyStartDate_GoesUntilToday()
+    {
+        await _service.CreateAsync(UserA, NewDto(description: "Velho", date: new DateTime(2025, 1, 10, 12, 0, 0, DateTimeKind.Utc)));
+        await _service.CreateAsync(UserA, NewDto(description: "Novo", date: new DateTime(2026, 10, 10, 12, 0, 0, DateTimeKind.Utc)));
+
+        var result = await _service.GetAllAsync(UserA, null, null, null, null, null, null, 1, 20, from: new DateTime(2026, 1, 1));
+
+        Assert.Equal("Novo", Assert.Single(result.Items).Description);
+    }
+
+    [Fact]
+    public async Task GetSummaryAsync_FiltersByPeriod_OnlyForTheUser()
+    {
+        await _service.CreateAsync(UserA, NewDto(amount: 10m, date: new DateTime(2026, 8, 10, 12, 0, 0, DateTimeKind.Utc)));
+        await _service.CreateAsync(UserA, NewDto(amount: 40m, date: new DateTime(2026, 10, 10, 12, 0, 0, DateTimeKind.Utc)));
+        await _service.CreateAsync(UserB, NewDto(amount: 999m, date: new DateTime(2026, 10, 10, 12, 0, 0, DateTimeKind.Utc)));
+
+        var summary = await _service.GetSummaryAsync(UserA, null, null, null, null, null, null,
+            from: new DateTime(2026, 9, 1), to: new DateTime(2026, 10, 31));
+
+        Assert.Equal(40m, summary.Sum(s => s.Total));
+    }
+
     // ---------- Normalização de categorias antigas ----------
 
     [Fact]

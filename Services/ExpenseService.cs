@@ -38,7 +38,22 @@ public class ExpenseService : IExpenseService
         };
     }
 
-    public async Task<PagedResult<Expense>> GetAllAsync(int userId, int? month, int? year, string? category, int? week, string? paidBy, bool? paid, int page, int pageSize)
+    private static IQueryable<Expense> ApplyPeriod(IQueryable<Expense> query, DateTime? from, DateTime? to)
+    {
+        if (from.HasValue)
+        {
+            var inicio = DateTime.SpecifyKind(from.Value.Date, DateTimeKind.Utc);
+            query = query.Where(e => e.Date >= inicio);
+        }
+        if (to.HasValue)
+        {
+            var fimExclusivo = DateTime.SpecifyKind(to.Value.Date.AddDays(1), DateTimeKind.Utc);
+            query = query.Where(e => e.Date < fimExclusivo);
+        }
+        return query;
+    }
+
+    private IQueryable<Expense> Filter(int userId, int? month, int? year, string? category, int? week, string? paidBy, bool? paid, DateTime? from, DateTime? to)
     {
         var query = _context.Expenses.Where(e => e.UserId == userId).AsQueryable();
 
@@ -48,8 +63,15 @@ public class ExpenseService : IExpenseService
         if (!string.IsNullOrWhiteSpace(paidBy)) query = query.Where(e => e.PaidBy == paidBy);
         if (paid.HasValue) query = query.Where(e => e.Paid == paid.Value);
         query = ApplyWeek(query, week);
+        query = ApplyPeriod(query, from, to);
 
-        query = query.OrderByDescending(e => e.Date);
+        return query;
+    }
+
+    public async Task<PagedResult<Expense>> GetAllAsync(int userId, int? month, int? year, string? category, int? week, string? paidBy, bool? paid, int page, int pageSize, DateTime? from = null, DateTime? to = null)
+    {
+        var query = Filter(userId, month, year, category, week, paidBy, paid, from, to)
+            .OrderByDescending(e => e.Date);
 
         var totalCount = await query.CountAsync();
         var items = await query.Skip((page - 1) * pageSize).Take(pageSize).ToListAsync();
@@ -129,18 +151,9 @@ public class ExpenseService : IExpenseService
         return changed;
     }
 
-    public async Task<List<CategorySummaryDto>> GetSummaryAsync(int userId, int? month, int? year, string? category, int? week, string? paidBy, bool? paid)
+    public async Task<List<CategorySummaryDto>> GetSummaryAsync(int userId, int? month, int? year, string? category, int? week, string? paidBy, bool? paid, DateTime? from = null, DateTime? to = null)
     {
-        var query = _context.Expenses.Where(e => e.UserId == userId).AsQueryable();
-
-        if (month.HasValue) query = query.Where(e => e.Date.Month == month.Value);
-        if (year.HasValue) query = query.Where(e => e.Date.Year == year.Value);
-        if (!string.IsNullOrWhiteSpace(category)) query = query.Where(e => e.Category == category);
-        if (!string.IsNullOrWhiteSpace(paidBy)) query = query.Where(e => e.PaidBy == paidBy);
-        if (paid.HasValue) query = query.Where(e => e.Paid == paid.Value);
-        query = ApplyWeek(query, week);
-
-        var expenses = await query.ToListAsync();
+        var expenses = await Filter(userId, month, year, category, week, paidBy, paid, from, to).ToListAsync();
 
         return expenses
             .GroupBy(e => e.Category)
