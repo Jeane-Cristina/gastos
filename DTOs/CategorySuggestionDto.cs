@@ -37,3 +37,27 @@ public class CategorySuggestionFeedbackItem
     public double? Confidence { get; set; }
     public string Source { get; set; } = string.Empty;
 }
+
+public class UncategorizedGroupDto
+{
+    public string Description { get; set; } = string.Empty;
+    public int Count { get; set; }
+    public decimal Total { get; set; }
+    public DateTime LastDate { get; set; }
+    public List<int> ExpenseIds { get; set; } = new();
+    public string? SuggestedCategory { get; set; }
+    public double? Confidence { get; set; }
+    public string? Source { get; set; }
+    public bool AutoApply { get; set; }
+}
+
+public class ApplyCategoriesRequest
+{
+    public List<ApplyCategoryItem> Items { get; set; } = new();
+}
+
+public class ApplyCategoryItem
+{
+    public List<int> ExpenseIds { get; set; } = new();
+    public string Category { get; set; } = string.Empty;
+}

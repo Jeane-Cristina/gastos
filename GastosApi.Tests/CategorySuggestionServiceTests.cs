@@ -185,4 +185,42 @@ public class CategorySuggestionServiceTests
         Assert.Null(r.SuggestedCategory);
         Assert.Empty(_ia.Pedidos);
     }
+
+    [Fact]
+    public async Task GastosSemCategoria_AgrupaPorDescricaoESugere()
+    {
+        Historico(("Posto Hum", "Gasolina"), ("Dgg", "Não Sei"), ("DGG", "Não Categorizado"), ("Dgg", "Não Sei"),
+                  ("Petromix", "Não Sei"), ("Supermercados Brasil", "Alimentação"));
+        _ia.Respostas["Dgg"] = ("Alimentação", 0.6);
+        _ia.Respostas["Petromix"] = ("Gasolina", 0.95);
+
+        var grupos = await Criar().SuggestForUncategorizedAsync(User);
+
+        Assert.Equal(2, grupos.Count);
+        var dgg = grupos[0];
+        Assert.Equal(3, dgg.Count);
+        Assert.Equal(30m, dgg.Total);
+        Assert.Equal(3, dgg.ExpenseIds.Count);
+        Assert.Equal(("Alimentação", false), (dgg.SuggestedCategory, dgg.AutoApply));
+        Assert.Equal(("Petromix", "Gasolina", true), (grupos[1].Description, grupos[1].SuggestedCategory, grupos[1].AutoApply));
+    }
+
+    [Fact]
+    public async Task GastosSemCategoria_SemNenhum_NaoChamaAIa()
+    {
+        Historico(("Posto Hum", "Gasolina"));
+
+        Assert.Empty(await Criar().SuggestForUncategorizedAsync(User));
+        Assert.Empty(_ia.Pedidos);
+    }
+
+    [Theory]
+    [InlineData("Não Sei", true)]
+    [InlineData("nao categorizado", true)]
+    [InlineData("  ", true)]
+    [InlineData("Lazer", false)]
+    public void SemCategoria_ReconheceAsCategoriasVazias(string categoria, bool esperado)
+    {
+        Assert.Equal(esperado, CategorySuggestionService.SemCategoria(categoria));
+    }
 }

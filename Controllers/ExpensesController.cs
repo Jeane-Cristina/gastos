@@ -101,6 +101,23 @@ public class ExpensesController : ControllerBase
         return Ok(suggestions);
     }
 
+    [HttpPost("uncategorized/suggest")]
+    public async Task<IActionResult> SuggestForUncategorized(CancellationToken ct)
+    {
+        return Ok(await _suggestionService.SuggestForUncategorizedAsync(GetUserId(), ct));
+    }
+
+    [HttpPost("uncategorized/apply")]
+    public async Task<IActionResult> ApplyCategories(ApplyCategoriesRequest request)
+    {
+        if (request.Items.Count > 500 || request.Items.Sum(i => i.ExpenseIds.Count) > 5000)
+            return BadRequest(new { message = "Muitos gastos de uma vez. Aplique em partes." });
+
+        var updated = await _service.ApplyCategoriesAsync(GetUserId(),
+            request.Items.Select(i => ((IReadOnlyCollection<int>)i.ExpenseIds, i.Category)));
+        return Ok(new { updated });
+    }
+
     [HttpPost("bulk-import")]
     public async Task<IActionResult> BulkImport(BulkImportDto dto)
     {

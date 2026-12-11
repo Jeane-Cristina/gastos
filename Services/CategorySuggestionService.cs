@@ -28,6 +28,7 @@ public class CategorySuggestionService
     private const int MaximoDeCategorias = 60;      // limites aceitos pela rota /categorizar
     private const int MaximoDeExemplos = 60;
     private const int ExemplosPorCategoria = 2;
+    private const int MaximoDeGruposSemCategoria = 100;
 
     // "Não Sei" e "Não Categorizado" não são categorias de verdade: nunca viram sugestão nem exemplo.
     private static readonly HashSet<string> SemResposta = new() { "naosei", "naocategorizado" };
@@ -57,6 +58,42 @@ public class CategorySuggestionService
         _gastosAi = gastosAi;
         _config = config;
         _logger = logger;
+    }
+
+    public static bool SemCategoria(string? categoria) =>
+        string.IsNullOrWhiteSpace(categoria) || SemResposta.Contains(ChaveTexto(categoria));
+
+    public async Task<List<Dtos.UncategorizedGroupDto>> SuggestForUncategorizedAsync(int userId, CancellationToken ct = default)
+    {
+        var gastos = await _context.Expenses
+            .Where(e => e.UserId == userId)
+            .Select(e => new { e.Id, e.Description, e.Category, e.Amount, e.Date })
+            .ToListAsync(ct);
+
+        var grupos = gastos
+            .Where(e => SemCategoria(e.Category) && !string.IsNullOrWhiteSpace(e.Description))
+            .GroupBy(e => e.Description.Trim(), StringComparer.OrdinalIgnoreCase)
+            .OrderByDescending(g => g.Count())
+            .ThenByDescending(g => g.Sum(e => e.Amount))
+            .Take(MaximoDeGruposSemCategoria)
+            .ToList();
+
+        if (grupos.Count == 0) return new();
+
+        var sugestoes = await SuggestAsync(userId, grupos.Select(g => g.Key).ToList(), ct);
+
+        return grupos.Zip(sugestoes, (g, s) => new Dtos.UncategorizedGroupDto
+        {
+            Description = g.Key,
+            Count = g.Count(),
+            Total = g.Sum(e => e.Amount),
+            LastDate = g.Max(e => e.Date),
+            ExpenseIds = g.Select(e => e.Id).ToList(),
+            SuggestedCategory = s.SuggestedCategory,
+            Confidence = s.Confidence,
+            Source = s.Source,
+            AutoApply = s.AutoApply,
+        }).ToList();
     }
 
     public async Task<List<Dtos.CategorySuggestionResult>> SuggestAsync(

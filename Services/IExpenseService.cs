@@ -10,5 +10,6 @@ public interface IExpenseService
     Task<bool> UpdateAsync(int userId, int id, ExpenseDto dto);
     Task<bool> DeleteAsync(int userId, int id);
     Task<int> NormalizeCategoriesAsync(int userId);
+    Task<int> ApplyCategoriesAsync(int userId, IEnumerable<(IReadOnlyCollection<int> ExpenseIds, string Category)> items);
     Task<List<CategorySummaryDto>> GetSummaryAsync(int userId, int? month, int? year, string? category, int? week, string? paidBy, bool? paid, DateTime? from = null, DateTime? to = null);
 }

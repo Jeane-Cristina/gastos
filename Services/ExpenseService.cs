@@ -151,6 +151,38 @@ public class ExpenseService : IExpenseService
         return changed;
     }
 
+    public async Task<int> ApplyCategoriesAsync(int userId, IEnumerable<(IReadOnlyCollection<int> ExpenseIds, string Category)> items)
+    {
+        var novaCategoria = new Dictionary<int, string>();
+        foreach (var (expenseIds, category) in items)
+        {
+            if (CategorySuggestionService.SemCategoria(category)) continue;
+            var normalizada = CategoryNormalizer.Normalize(category);
+            foreach (var id in expenseIds) novaCategoria[id] = normalizada;
+        }
+        if (novaCategoria.Count == 0) return 0;
+
+        var ids = novaCategoria.Keys.ToList();
+        var expenses = await _context.Expenses
+            .Where(e => e.UserId == userId && ids.Contains(e.Id))
+            .ToListAsync();
+
+        var changed = 0;
+        foreach (var expense in expenses.Where(e => CategorySuggestionService.SemCategoria(e.Category)))
+        {
+            expense.Category = novaCategoria[expense.Id];
+            changed++;
+        }
+
+        if (changed > 0)
+        {
+            await _context.SaveChangesAsync();
+            InvalidateGoalReport(userId);
+        }
+
+        return changed;
+    }
+
     public async Task<List<CategorySummaryDto>> GetSummaryAsync(int userId, int? month, int? year, string? category, int? week, string? paidBy, bool? paid, DateTime? from = null, DateTime? to = null)
     {
         var expenses = await Filter(userId, month, year, category, week, paidBy, paid, from, to).ToListAsync();

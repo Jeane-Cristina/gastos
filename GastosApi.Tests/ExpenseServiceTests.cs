@@ -358,4 +358,36 @@ public class ExpenseServiceTests
 
         Assert.Equal(40m, summary.Sum(s => s.Total));
     }
+
+    [Fact]
+    public async Task ApplyCategoriesAsync_SoMudaGastosSemCategoriaDoProprioUsuario()
+    {
+        var semCategoria = await _service.CreateAsync(UserA, NewDto(description: "Dgg", category: "Não Sei"));
+        var jaCategorizado = await _service.CreateAsync(UserA, NewDto(description: "Dgg", category: "Lazer"));
+        var deOutroUsuario = await _service.CreateAsync(UserB, NewDto(description: "Dgg", category: "Não Sei"));
+
+        var changed = await _service.ApplyCategoriesAsync(UserA, new (IReadOnlyCollection<int>, string)[]
+        {
+            (new[] { semCategoria.Id, jaCategorizado.Id, deOutroUsuario.Id }, "  alimentação "),
+        });
+
+        Assert.Equal(1, changed);
+        Assert.Equal("Alimentação", _context.Expenses.Single(e => e.Id == semCategoria.Id).Category);
+        Assert.Equal("Lazer", _context.Expenses.Single(e => e.Id == jaCategorizado.Id).Category);
+        Assert.Equal("Não Sei", _context.Expenses.Single(e => e.Id == deOutroUsuario.Id).Category);
+    }
+
+    [Fact]
+    public async Task ApplyCategoriesAsync_IgnoraCategoriaVaziaOuNaoSei()
+    {
+        var gasto = await _service.CreateAsync(UserA, NewDto(description: "Dgg", category: "Não Categorizado"));
+
+        var changed = await _service.ApplyCategoriesAsync(UserA, new (IReadOnlyCollection<int>, string)[]
+        {
+            (new[] { gasto.Id }, "Não Sei"),
+            (new[] { gasto.Id }, ""),
+        });
+
+        Assert.Equal(0, changed);
+    }
 }
